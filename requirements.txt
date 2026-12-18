@@ -1,8 +1,12 @@
+# runtime (pinned minimums; see pyproject.toml for extras)
 langgraph>=0.2
 fastapi>=0.110
 uvicorn>=0.29
 numpy>=1.26
 pytest>=8
 coverage>=7
+tree-sitter>=0.23
+tree-sitter-java>=0.23
+defusedxml>=0.7
 anthropic>=0.80
 psycopg[binary]>=3.1

@@ -4,6 +4,7 @@ Input side: PR text and retrieved code are untrusted. Lines that look like instr
 model are flagged and removed before they reach the prompt, and all code is fenced as data.
 Output side: generated tests are rejected if they reach for the network, the shell or the filesystem.
 """
+
 from __future__ import annotations
 
 import re
@@ -23,8 +24,17 @@ INJECTION_PATTERNS = [
 _INJ = re.compile("|".join(INJECTION_PATTERNS), re.I)
 
 UNSAFE_TEST_PATTERNS = {
-    "python": [r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\.rmtree\b", r"\bsocket\b",
-               r"\brequests\.", r"\burllib\b", r"\beval\(", r"\bexec\(", r"__import__\("],
+    "python": [
+        r"\bos\.system\b",
+        r"\bsubprocess\b",
+        r"\bshutil\.rmtree\b",
+        r"\bsocket\b",
+        r"\brequests\.",
+        r"\burllib\b",
+        r"\beval\(",
+        r"\bexec\(",
+        r"__import__\(",
+    ],
     "java": [r"Runtime\.getRuntime", r"ProcessBuilder", r"java\.net\.", r"Files\.delete", r"System\.exit"],
 }
 
@@ -35,12 +45,13 @@ def scan(text: str) -> list[str]:
 
 
 def sanitize(text: str) -> str:
-    return "\n".join("# [unitforge: removed suspected prompt injection]" if _INJ.search(ln) else ln
-                     for ln in text.splitlines())
+    return "\n".join(
+        "# [unitforge: removed suspected prompt injection]" if _INJ.search(ln) else ln for ln in text.splitlines()
+    )
 
 
 def fence(label: str, text: str) -> str:
-    return f'<untrusted_{label}>\n{sanitize(text)}\n</untrusted_{label}>'
+    return f"<untrusted_{label}>\n{sanitize(text)}\n</untrusted_{label}>"
 
 
 def check_generated(code: str, lang: str) -> list[str]:

@@ -1,13 +1,18 @@
-"""Parse unified diffs and fetch GitHub pull-request diffs."""
+"""Unified-diff parsing.
+
+Only the new side matters: for each changed file we keep the line numbers the change adds, which is
+what UnitForge targets and measures. Deleted files, binary files and pure renames add no lines and
+are dropped.
+"""
+
 from __future__ import annotations
 
-import os
 import re
-import urllib.request
+import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 
-PR_RE = re.compile(r"github\.com/([^/]+)/([^/]+)/pull/(\d+)")
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 @dataclass
@@ -25,57 +30,53 @@ class FileChange:
         return None
 
 
+def _strip_prefix(path: str) -> str:
+    path = path.split("\t")[0].strip().strip('"')
+    return path[2:] if path[:2] in ("a/", "b/") else path
+
+
 def parse_unified_diff(text: str) -> list[FileChange]:
-    """Return the files a diff touches with the new-side line numbers it adds."""
+    """Return changed files with the new-side line numbers each one adds."""
     changes: list[FileChange] = []
     current: FileChange | None = None
-    new_line = 0
+    new_line = old_left = new_left = 0
     for raw in text.splitlines():
-        if raw.startswith("+++ "):
-            path = raw[4:].strip()
-            if path == "/dev/null":
-                current = None
+        if old_left > 0 or new_left > 0:  # inside a hunk: the header told us how long it is
+            tag = raw[:1]
+            if tag == "\\":  # "\ No newline at end of file"
                 continue
-            path = path[2:] if path.startswith("b/") else path
-            current = FileChange(path=path)
-            changes.append(current)
+            if tag == "+":
+                if current is not None:
+                    current.added_lines.add(new_line)
+                    current.added_text.append(raw[1:])
+                new_line += 1
+                new_left -= 1
+            elif tag == "-":
+                old_left -= 1
+            else:  # context; some tools strip the space of blank lines
+                new_line += 1
+                new_left -= 1
+                old_left -= 1
             continue
-        if raw.startswith("--- ") or raw.startswith("diff --git"):
+        if raw.startswith("+++ "):
+            path = raw[4:]
+            current = None if path.strip() == "/dev/null" else FileChange(path=_strip_prefix(path))
+            if current:
+                changes.append(current)
             continue
         m = HUNK_RE.match(raw)
         if m:
-            new_line = int(m.group(1))
-            continue
-        if current is None or not raw:
-            if raw == "" and current is not None:
-                new_line += 1
-            continue
-        tag = raw[0]
-        if tag == "+":
-            current.added_lines.add(new_line)
-            current.added_text.append(raw[1:])
-            new_line += 1
-        elif tag == " ":
-            new_line += 1
-        # '-' lines do not advance the new-side counter; '\' is "no newline" marker
+            old_left = int(m.group(1)) if m.group(1) is not None else 1
+            new_line = int(m.group(2))
+            new_left = int(m.group(3)) if m.group(3) is not None else 1
     return [c for c in changes if c.added_lines]
 
 
-def parse_pr_url(url: str) -> tuple[str, str, int]:
-    m = PR_RE.search(url)
-    if not m:
-        raise ValueError(f"not a GitHub pull-request URL: {url}")
-    return m.group(1), m.group(2), int(m.group(3))
-
-
-def fetch_pr_diff(url: str) -> str:
-    owner, repo, num = parse_pr_url(url)
-    req = urllib.request.Request(
-        f"https://api.github.com/repos/{owner}/{repo}/pulls/{num}",
-        headers={"Accept": "application/vnd.github.diff", "User-Agent": "unitforge"},
-    )
-    token = os.getenv("GITHUB_TOKEN")
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+def local_diff(repo: Path, base: str) -> str:
+    """Diff of the working tree against the merge base with `base` (what a PR from this branch would show)."""
+    merge_base = subprocess.run(
+        ["git", "merge-base", base, "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    return subprocess.run(
+        ["git", "diff", "--no-color", "--unified=3", merge_base], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout

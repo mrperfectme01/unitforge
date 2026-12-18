@@ -1,86 +1,325 @@
-"""Small AST mutation tester for the changed Python lines.
+"""Mutation testing for the changed lines (Python via `ast`, Java via tree-sitter).
 
-Each mutant flips one operator or constant on an added line; a mutant is killed when the
-generated tests fail against it. mutation score = killed / total.
+Each mutant makes one small change on an added line: an arithmetic / comparison / boolean operator
+swap, a negated or boundary-shifted condition, a shifted numeric constant, a flipped boolean, a
+removed `not`, or a `return` replaced with `return None`. A mutant is killed when a test run fails
+against it.
+
+We score two suites on the same mutants:
+  before = the repo's existing tests,  after = existing + generated tests.
+Mutants on lines no test executes are counted as survivors without running (as PIT does), and
+mutants that do not compile are dropped from the total. Workers run in separate repo copies.
 """
+
 from __future__ import annotations
 
 import ast
-import os
-import subprocess
+import shutil
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
-SWAP = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Div, ast.Div: ast.Mult, ast.FloorDiv: ast.Mult,
-        ast.Mod: ast.FloorDiv, ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt,
-        ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.And: ast.Or, ast.Or: ast.And, ast.In: ast.NotIn,
-        ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
+from . import sandbox
+from .config import settings
+
+BOUNDARY = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt}
+NEGATE = {
+    ast.Lt: ast.GtE,
+    ast.LtE: ast.Gt,
+    ast.Gt: ast.LtE,
+    ast.GtE: ast.Lt,
+    ast.Eq: ast.NotEq,
+    ast.NotEq: ast.Eq,
+    ast.In: ast.NotIn,
+    ast.NotIn: ast.In,
+    ast.Is: ast.IsNot,
+    ast.IsNot: ast.Is,
+}
+ARITH = {
+    ast.Add: ast.Sub,
+    ast.Sub: ast.Add,
+    ast.Mult: ast.Div,
+    ast.Div: ast.Mult,
+    ast.FloorDiv: ast.Mult,
+    ast.Mod: ast.FloorDiv,
+    ast.Pow: ast.Mult,
+    ast.And: ast.Or,
+    ast.Or: ast.And,
+}
+JAVA_SWAP = {
+    "+": "-",
+    "-": "+",
+    "*": "/",
+    "/": "*",
+    "%": "*",
+    "<": "<=",
+    "<=": "<",
+    ">": ">=",
+    ">=": ">",
+    "==": "!=",
+    "!=": "==",
+    "&&": "||",
+    "||": "&&",
+}
 
 
-def _sites(tree: ast.AST, lines: set[int]) -> list[tuple[ast.AST, str]]:
-    sites = []
+@dataclass
+class Mutant:
+    path: str
+    line: int
+    desc: str
+    source: str  # full mutated file
+
+
+# ----------------------------------------------------------------------------- python
+def _py_sites(tree: ast.AST, lines: set[int]) -> list[tuple[ast.AST, str]]:
+    sites: list[tuple[ast.AST, str]] = []
     for node in ast.walk(tree):
         if getattr(node, "lineno", None) not in lines:
             continue
-        if isinstance(node, (ast.BinOp, ast.BoolOp)) and type(node.op) in SWAP:
-            sites.append((node, "op"))
-        elif isinstance(node, ast.Compare) and type(node.ops[0]) in SWAP:
-            sites.append((node, "cmp"))
-        elif isinstance(node, ast.Constant) and type(node.value) in (int, float) and not isinstance(node.value, bool):
-            sites.append((node, "num"))
+        if isinstance(node, (ast.BinOp, ast.BoolOp, ast.AugAssign)) and type(node.op) in ARITH:
+            sites.append((node, "arith"))
+        elif isinstance(node, ast.Compare):
+            op = type(node.ops[0])
+            if op in BOUNDARY:
+                sites.append((node, "boundary"))
+            if op in NEGATE:
+                sites.append((node, "negate"))
         elif isinstance(node, ast.Constant) and isinstance(node.value, bool):
             sites.append((node, "bool"))
+        elif isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            sites.append((node, "num"))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.Not, ast.USub)):
+            sites.append((node, "unary"))
+        elif (
+            isinstance(node, ast.Return)
+            and node.value is not None
+            and not (isinstance(node.value, ast.Constant) and node.value.value is None)
+        ):
+            sites.append((node, "return"))
     return sites
 
 
-def _apply(node: ast.AST, kind: str) -> str:
-    if kind == "op":
+def _py_apply(node, kind: str) -> str:
+    if kind == "arith":
         old = type(node.op)
-        node.op = SWAP[old]()
+        node.op = ARITH[old]()
         return f"{old.__name__} -> {type(node.op).__name__}"
-    if kind == "cmp":
+    if kind in ("boundary", "negate"):
         old = type(node.ops[0])
-        node.ops[0] = SWAP[old]()
+        node.ops[0] = (BOUNDARY if kind == "boundary" else NEGATE)[old]()
         return f"{old.__name__} -> {type(node.ops[0]).__name__}"
+    if kind == "bool":
+        node.value = not node.value
+        return f"{not node.value} -> {node.value}"
     if kind == "num":
         old = node.value
         node.value = old + 1
         return f"{old} -> {node.value}"
-    node.value = not node.value
-    return f"{not node.value} -> {node.value}"
+    if kind == "unary":
+        if isinstance(node.op, ast.USub):
+            node.op = ast.UAdd()
+            return "-x -> +x"
+        node.operand = ast.UnaryOp(op=ast.Not(), operand=node.operand)
+        return "not x -> x"
+    node.value = ast.Constant(value=None)
+    return "return x -> return None"
 
 
-def run(workdir: Path, changed: dict[str, set[int]], max_mutants: int = 30) -> dict:
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-               PYTHONPATH=os.pathsep.join([str(workdir), str(workdir / "src")]))
-    if not (workdir / "uf_tests").exists():
-        return {"total": 0, "killed": 0, "score": None, "survivors": []}
-    total = killed = 0
-    survivors = []
-    for path, lines in changed.items():
-        if not path.endswith(".py"):
+def python_mutants(path: str, src: str, lines: set[int]) -> list[Mutant]:
+    out = []
+    try:
+        n = len(_py_sites(ast.parse(src), lines))
+    except SyntaxError:
+        return []
+    for i in range(n):
+        tree = ast.parse(src)
+        node, kind = _py_sites(tree, lines)[i]
+        line = getattr(node, "lineno", 0)
+        desc = _py_apply(node, kind)
+        out.append(Mutant(path, line, desc, ast.unparse(ast.fix_missing_locations(tree))))
+    return out
+
+
+# ----------------------------------------------------------------------------- java
+def java_mutants(path: str, src: str, lines: set[int]) -> list[Mutant]:
+    from .chunker import _java_parser
+
+    data = src.encode("utf-8")
+    root = _java_parser().parse(data).root_node
+    edits: list[tuple[int, int, str, int, str]] = []  # start, end, replacement, line, desc
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        line = n.start_point[0] + 1
+        if line not in lines:
             continue
-        f = workdir / path
-        original = f.read_text(encoding="utf-8")
-        n_sites = len(_sites(ast.parse(original), lines))
-        for i in range(n_sites):
-            if total >= max_mutants:
-                break
-            tree = ast.parse(original)
-            node, kind = _sites(tree, lines)[i]
-            desc = _apply(node, kind)
-            f.write_text(ast.unparse(tree), encoding="utf-8")
-            try:
-                r = subprocess.run([sys.executable, "-m", "pytest", "uf_tests", "-x", "-q", "-p", "no:cacheprovider"],
-                                   cwd=workdir, env=env, capture_output=True, timeout=60)
-                dead = r.returncode != 0
-            except subprocess.TimeoutExpired:
-                dead = True
-            finally:
-                f.write_text(original, encoding="utf-8")
-            total += 1
-            killed += dead
-            if not dead:
-                survivors.append(f"{path}:{node.lineno} {desc}")
-    return {"total": total, "killed": killed, "score": round(killed / total, 3) if total else None,
-            "survivors": survivors}
+        if n.type == "binary_expression":
+            op = n.child_by_field_name("operator")
+            if op is not None and op.type in JAVA_SWAP:
+                edits.append(
+                    (op.start_byte, op.end_byte, JAVA_SWAP[op.type], line, f"{op.type} -> {JAVA_SWAP[op.type]}")
+                )
+        elif n.type in ("true", "false"):
+            new = "false" if n.type == "true" else "true"
+            edits.append((n.start_byte, n.end_byte, new, line, f"{n.type} -> {new}"))
+        elif n.type == "decimal_integer_literal":
+            txt = data[n.start_byte : n.end_byte].decode().rstrip("lL")
+            if txt.isdigit():
+                edits.append((n.start_byte, n.end_byte, str(int(txt) + 1), line, f"{txt} -> {int(txt) + 1}"))
+        elif n.type == "unary_expression" and n.children and n.children[0].type == "!":
+            edits.append((n.children[0].start_byte, n.children[0].end_byte, "", line, "!x -> x"))
+    out = []
+    for s, e, rep, line, desc in sorted(edits):
+        out.append(Mutant(path, line, desc, (data[:s] + rep.encode() + data[e:]).decode("utf-8")))
+    return out
+
+
+# ----------------------------------------------------------------------------- runner
+def _worker_copy(workdir: Path) -> Path:
+    dst = Path(tempfile.mkdtemp(prefix="uf_mut_")) / "repo"
+    shutil.copytree(
+        workdir,
+        dst,
+        ignore=shutil.ignore_patterns(
+            ".git", "uf_java_out", "uf_probe", "uf_java_reports", ".ufcov", "cov.json", "jacoco.*", "__pycache__"
+        ),
+    )
+    return dst
+
+
+def _relevant_existing(workdir: Path, changed_py: list[str]) -> list[str]:
+    stems = {Path(p).stem for p in changed_py}
+    out = []
+    for t in sandbox.existing_python_tests(workdir):
+        text = (workdir / t).read_text(encoding="utf-8", errors="replace")
+        if any(s in text for s in stems):
+            out.append(t)
+    return out
+
+
+def _run_mutant(m: Mutant, wd: Path, existing_py: list[str], java_classes: dict[str, list[str]]) -> dict:
+    f = wd / m.path
+    original = f.read_text(encoding="utf-8")
+    f.write_text(m.source, encoding="utf-8")
+    try:
+        if m.path.endswith(".py"):
+            pytest = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-o", "addopts="]
+            gen = (
+                sandbox.run_cmd(pytest + [sandbox.GENERATED_PY_DIR], wd).returncode != 0
+                if (wd / sandbox.GENERATED_PY_DIR).exists()
+                else False
+            )
+            ex = sandbox.run_cmd(pytest + existing_py, wd).returncode != 0 if existing_py else False
+            return {"status": "ok", "gen": gen, "existing": ex}
+        comp = sandbox.compile_java(wd, "uf_java_out", sandbox.java_sources(wd))
+        if comp.returncode != 0:
+            return {"status": "stillborn"}
+
+        def junit(classes: list[str]) -> bool:
+            if not classes:
+                return False
+            r = sandbox.run_cmd(
+                [
+                    "java",
+                    "-jar",
+                    ".uf_tools/junit.jar",
+                    "execute",
+                    "-cp",
+                    "uf_java_out",
+                    "--disable-banner",
+                    "--details=none",
+                    *[f"--select-class={c}" for c in classes],
+                ],
+                wd,
+            )
+            return r.returncode != 0
+
+        return {"status": "ok", "gen": junit(java_classes["generated"]), "existing": junit(java_classes["existing"])}
+    finally:
+        f.write_text(original, encoding="utf-8")
+
+
+def run(
+    workdir: Path,
+    changed: dict[str, set[int]],
+    covered: dict[str, set[int]] | None = None,
+    max_mutants: int | None = None,
+) -> dict:
+    s = settings()
+    cap = max_mutants or s.max_mutants
+    per_file: list[list[Mutant]] = []
+    for path, lines in sorted(changed.items()):
+        src = (workdir / path).read_text(encoding="utf-8", errors="replace")
+        per_file.append(python_mutants(path, src, lines) if path.endswith(".py") else java_mutants(path, src, lines))
+    # round-robin across files so the budget is not spent on the first file alone
+    mutants = [m for group in zip_longest(*per_file) for m in group if m is not None][:cap]
+    if not mutants:
+        return {
+            "total": 0,
+            "killed": 0,
+            "score": None,
+            "score_before": None,
+            "killed_before": 0,
+            "survivors": [],
+            "stillborn": 0,
+            "by_lang": {},
+        }
+
+    existing_py = _relevant_existing(workdir, [p for p in changed if p.endswith(".py")])
+    java_classes: dict[str, list[str]] = {"generated": [], "existing": []}
+    if any(p.endswith(".java") for p in changed) and sandbox.ensure_java_tools(workdir):
+        for src_path in sandbox.java_sources(workdir):
+            text = (workdir / src_path).read_text(encoding="utf-8", errors="replace")
+            if sandbox._is_test_class(text):
+                key = "generated" if src_path.startswith(sandbox.GENERATED_JAVA_DIR) else "existing"
+                java_classes[key].append(sandbox._class_name(src_path, text))
+
+    results: list[tuple[Mutant, dict]] = []
+    to_run = []
+    for m in mutants:
+        if covered is not None and m.line not in covered.get(m.path, set()):
+            results.append((m, {"status": "no_coverage", "gen": False, "existing": False}))
+        else:
+            to_run.append(m)
+    workers = max(1, min(s.workers, len(to_run)))
+    copies = [_worker_copy(workdir) for _ in range(workers)]
+    chunks = [to_run[i::workers] for i in range(workers)]
+    with ThreadPoolExecutor(workers) as pool:
+        for part in pool.map(
+            lambda args: [(m, _run_mutant(m, args[1], existing_py, java_classes)) for m in args[0]], zip(chunks, copies)
+        ):
+            results += part
+    for c in copies:
+        shutil.rmtree(c.parent, ignore_errors=True)
+
+    live = [(m, r) for m, r in results if r["status"] != "stillborn"]
+    killed = [m for m, r in live if r["gen"] or r["existing"]]
+    killed_before = [m for m, r in live if r["existing"]]
+    by_lang: dict[str, dict] = {}
+    for m, r in live:
+        lang = "python" if m.path.endswith(".py") else "java"
+        d = by_lang.setdefault(lang, {"total": 0, "killed": 0})
+        d["total"] += 1
+        d["killed"] += bool(r["gen"] or r["existing"])
+    for d in by_lang.values():
+        d["score"] = round(d["killed"] / d["total"], 3)
+    total = len(live)
+    return {
+        "total": total,
+        "killed": len(killed),
+        "score": round(len(killed) / total, 3) if total else None,
+        "killed_before": len(killed_before),
+        "score_before": round(len(killed_before) / total, 3) if total else None,
+        "stillborn": len(results) - total,
+        "by_lang": by_lang,
+        "survivors": sorted(
+            f"{m.path}:{m.line} {m.desc}" + (" (no coverage)" if r["status"] == "no_coverage" else "")
+            for m, r in live
+            if not (r["gen"] or r["existing"])
+        ),
+    }

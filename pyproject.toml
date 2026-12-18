@@ -1,16 +1,85 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "unitforge"
-version = "0.1.0"
-description = "Agentic unit-test generation for pull requests (LangGraph + RAG + sandboxed execution)"
+version = "0.2.0"
+description = "Agentic unit-test generation for pull requests: LangGraph, code RAG, sandboxed pytest/JUnit runs, coverage and mutation scoring"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.11"
-dependencies = ["langgraph>=0.2", "fastapi>=0.110", "uvicorn>=0.29", "numpy>=1.26", "pytest>=8", "coverage>=7"]
+authors = [{ name = "mrperfectme01" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+    "License :: OSI Approved :: MIT License",
+]
+dependencies = [
+    "langgraph>=0.2",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "numpy>=1.26",
+    "pytest>=8",
+    "coverage>=7",
+    "tree-sitter>=0.23",
+    "tree-sitter-java>=0.23",
+    "defusedxml>=0.7",
+]
 
 [project.optional-dependencies]
 llm = ["anthropic>=0.80"]
 pgvector = ["psycopg[binary]>=3.1"]
+dev = ["ruff>=0.6", "mypy>=1.10", "pytest-cov>=5", "httpx>=0.27", "pre-commit>=3"]
 
 [project.scripts]
 unitforge = "unitforge.cli:main"
 
+[project.urls]
+Repository = "https://github.com/mrperfectme01/unitforge"
+
 [tool.setuptools]
 packages = ["unitforge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: end-to-end runs (deselect with -m 'not slow')"]
+addopts = "-p no:cacheprovider"
+
+[tool.coverage.run]
+source = ["unitforge"]
+omit = ["unitforge/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["examples", "runs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "RUF"]
+ignore = [
+    "S101",   # assert is how tests are written
+    "S603",   # subprocess calls are the point of the sandbox; inputs are built, not interpolated
+    "S607",   # git / java / javac / docker are resolved on PATH on purpose
+    "S310",   # urllib is only used for fixed https URLs (GitHub API, Maven Central)
+    "S108",   # /tmp is the sandbox's tmpfs inside the container
+    "RUF001", "RUF002", "RUF003",  # arrows and other unicode in docs / report text
+    "SIM108",
+    "B905",   # zip() truncation is intended where used
+    "RUF005", "RUF007", "RUF012",
+    "B023",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "E501"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = false
+exclude = ["examples/", "runs/", "tests/"]
