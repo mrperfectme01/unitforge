@@ -74,13 +74,11 @@ class PgVectorStore:
         return "[" + ",".join(f"{x:.6f}" for x in v) + "]"
 
     def add(self, chunks: list[Chunk]) -> None:
+        for c in chunks:
+            self.chunks[c.id] = c
+        rows = [(self.ns, c.id, c.path, c.qualname, c.code, self._lit(embed(c.code))) for c in chunks]
         with self.conn.cursor() as cur:
-            for c in chunks:
-                self.chunks[c.id] = c
-                cur.execute(
-                    "INSERT INTO code_chunks VALUES (%s,%s,%s,%s,%s,%s::vector) ON CONFLICT DO NOTHING",
-                    (self.ns, c.id, c.path, c.qualname, c.code, self._lit(embed(c.code))),
-                )
+            cur.executemany("INSERT INTO code_chunks VALUES (%s,%s,%s,%s,%s,%s::vector) ON CONFLICT DO NOTHING", rows)
 
     def search(self, query: str, k: int = 5, exclude: Collection[str] = ()) -> list[tuple[Chunk, float]]:
         with self.conn.cursor() as cur:

@@ -209,20 +209,20 @@ def _run_mutant(m: Mutant, wd: Path, existing_py: list[str], java_classes: dict[
     try:
         if m.path.endswith(".py"):
             pytest = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-o", "addopts="]
-            gen = (
-                sandbox.run_cmd(pytest + [sandbox.GENERATED_PY_DIR], wd).returncode != 0
+            rc_gen = (
+                sandbox.run_cmd([*pytest, sandbox.GENERATED_PY_DIR], wd).returncode
                 if (wd / sandbox.GENERATED_PY_DIR).exists()
-                else False
+                else 0
             )
-            ex = sandbox.run_cmd(pytest + existing_py, wd).returncode != 0 if existing_py else False
-            return {"status": "ok", "gen": gen, "existing": ex}
+            rc_ex = sandbox.run_cmd(pytest + existing_py, wd).returncode if existing_py else 0
+            return {"status": "ok", "gen": rc_gen != 0, "existing": rc_ex != 0, "timeout": 124 in (rc_gen, rc_ex)}
         comp = sandbox.compile_java(wd, "uf_java_out", sandbox.java_sources(wd))
         if comp.returncode != 0:
             return {"status": "stillborn"}
 
-        def junit(classes: list[str]) -> bool:
+        def junit(classes: list[str]) -> int:
             if not classes:
-                return False
+                return 0
             r = sandbox.run_cmd(
                 [
                     "java",
@@ -237,9 +237,10 @@ def _run_mutant(m: Mutant, wd: Path, existing_py: list[str], java_classes: dict[
                 ],
                 wd,
             )
-            return r.returncode != 0
+            return r.returncode
 
-        return {"status": "ok", "gen": junit(java_classes["generated"]), "existing": junit(java_classes["existing"])}
+        rc_gen, rc_ex = junit(java_classes["generated"]), junit(java_classes["existing"])
+        return {"status": "ok", "gen": rc_gen != 0, "existing": rc_ex != 0, "timeout": 124 in (rc_gen, rc_ex)}
     finally:
         f.write_text(original, encoding="utf-8")
 
@@ -267,6 +268,7 @@ def run(
             "killed_before": 0,
             "survivors": [],
             "stillborn": 0,
+            "timed_out": 0,
             "by_lang": {},
         }
 
@@ -316,6 +318,7 @@ def run(
         "killed_before": len(killed_before),
         "score_before": round(len(killed_before) / total, 3) if total else None,
         "stillborn": len(results) - total,
+        "timed_out": sum(1 for _, r in live if r.get("timeout")),  # counted as killed, as PIT does
         "by_lang": by_lang,
         "survivors": sorted(
             f"{m.path}:{m.line} {m.desc}" + (" (no coverage)" if r["status"] == "no_coverage" else "")

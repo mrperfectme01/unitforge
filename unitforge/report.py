@@ -67,7 +67,9 @@ def render(s: dict) -> str:
         (
             "Mutation score",
             f"{_pct(mut.get('score_before'))} → {_pct(mut.get('score'))}"
-            f"<small>{mut.get('killed', 0)}/{mut.get('total', 0)} killed</small>",
+            f"<small>{mut.get('killed', 0)}/{mut.get('total', 0)} killed"
+            + (f", {mut['timed_out']} by timeout" if mut.get("timed_out") else "")
+            + "</small>",
         ),
         ("Agent attempts", m["attempts"]),
     ]

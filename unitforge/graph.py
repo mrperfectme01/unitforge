@@ -286,6 +286,10 @@ def scorer(state: State) -> State:
         "generated_tests": len(gen),
         "passing_tests": sum(c["ok"] for c in gen),
         "quarantined_tests": quarantined,
+        "existing_tests": {
+            "ran": len(base_py["cases"]) + len(base_jv["cases"]),
+            "passed": sum(c["ok"] for c in base_py["cases"] + base_jv["cases"]),
+        },
         "attempts": state["attempts"],
         "changed_executable_lines": lines,
         "changed_line_coverage_before": round(before / lines, 3) if lines else None,
