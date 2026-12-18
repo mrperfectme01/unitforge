@@ -1,0 +1,3 @@
+# terraform init -backend-config=backend.hcl
+bucket = "my-terraform-state-bucket"
+region = "ap-south-1"

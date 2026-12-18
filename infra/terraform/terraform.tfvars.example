@@ -1,0 +1,5 @@
+region                  = "ap-south-1"
+environment             = "dev"
+anthropic_secret_arn    = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:unitforge/anthropic-AbCdEf"
+github_token_secret_arn = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:unitforge/github-token-AbCdEf"
+github_repository       = "mrperfectme01/unitforge"

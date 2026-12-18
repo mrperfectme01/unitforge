@@ -4,30 +4,146 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UNITFORGE_OFFLINE: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy unitforge
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python-version }}", cache: pip, cache-dependency-path: requirements-dev.txt}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: "21"}
-      - run: pip install langgraph fastapi uvicorn numpy pytest coverage httpx
-      - name: Unit tests
-        run: python -m pytest tests -q
-      - name: Evals (offline pipeline + guardrails)
+      - run: pip install -r requirements-dev.txt
+      - name: Unit tests (with coverage)
+        run: python -m pytest -m "not slow" --cov=unitforge --cov-report=term --cov-report=xml
+      - name: End-to-end
+        run: python -m pytest -m slow
+      - uses: actions/upload-artifact@v4
+        if: matrix.python-version == '3.12'
+        with: {name: coverage-xml, path: coverage.xml}
+
+  evals:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "21"}
+      - run: pip install -r requirements-dev.txt
+      - name: Pipeline + guardrail evals (regression gates)
         run: python evals/run_evals.py
-        env: {UNITFORGE_OFFLINE: "1"}
-      - name: Terraform validate
-        uses: hashicorp/setup-terraform@v3
-      - run: terraform -chdir=infra/terraform init -backend=false && terraform -chdir=infra/terraform validate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: eval-results, path: evals/results.json}
+
+  sandbox-and-pgvector:
+    # exercises the two paths that need services: the Docker sandbox and the pgvector index
+    runs-on: ubuntu-latest
+    needs: test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: {POSTGRES_PASSWORD: unitforge, POSTGRES_DB: unitforge}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "21"}
+      - run: pip install -r requirements-dev.txt
+      - name: Build sandbox image
+        run: docker build -f Dockerfile.sandbox -t unitforge-sandbox .
+      - name: Pipeline with Docker sandbox + pgvector index
+        env:
+          UNITFORGE_SANDBOX: docker
+          UNITFORGE_MAX_MUTANTS: "12"
+          DATABASE_URL: postgresql://postgres:unitforge@localhost:5432/unitforge
+        run: |
+          python -m unitforge run --repo examples/shop --diff examples/shop.diff --json | tee metrics.json
+          python - <<'EOF'
+          import json
+          m = json.load(open("metrics.json"))
+          assert m["generated_tests"] > 0 and m["passing_tests"] == m["generated_tests"], m
+          assert m["coverage_gain"] > 0.5, m
+          print("docker sandbox + pgvector OK")
+          EOF
+          python - <<'EOF'
+          import os, psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"]) as c:
+              n = c.execute("select count(*) from code_chunks").fetchone()[0]
+          assert n > 0, "pgvector index is empty"
+          print(f"pgvector rows: {n}")
+          EOF
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image
+        run: docker build -t unitforge-api:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name api -p 8000:8000 unitforge-api:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8000/healthz && break; sleep 1; done
+          curl -fsS localhost:8000/healthz | grep -q '"ok"'
+          docker logs api
+      - name: Scan image (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: unitforge-api:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform -chdir=infra/terraform fmt -check -recursive
+      - run: terraform -chdir=infra/terraform init -backend=false
+      - run: terraform -chdir=infra/terraform validate
 
   deploy:
-    needs: test
-    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    # runs only when the repository has the AWS deploy role configured (Settings > Variables)
+    needs: [lint, test, evals, docker, terraform]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
+    environment: production
     permissions: {id-token: write, contents: read}
     steps:
       - uses: actions/checkout@v4
@@ -37,11 +153,18 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
-      - run: |
-          docker build -t ${{ steps.ecr.outputs.registry }}/unitforge-api:${{ github.sha }} .
-          docker push ${{ steps.ecr.outputs.registry }}/unitforge-api:${{ github.sha }}
+      - name: Build and push
+        run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/unitforge-api:${{ github.sha }}
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
       - uses: hashicorp/setup-terraform@v3
-      - run: |
-          terraform -chdir=infra/terraform init
-          terraform -chdir=infra/terraform apply -auto-approve \
-            -var image_tag=${{ github.sha }} -var anthropic_secret_arn=${{ vars.ANTHROPIC_SECRET_ARN }}
+      - name: Apply
+        run: |
+          terraform -chdir=infra/terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+          terraform -chdir=infra/terraform apply -auto-approve -var image_tag=${{ github.sha }} \
+            -var anthropic_secret_arn=${{ vars.ANTHROPIC_SECRET_ARN }} \
+            -var github_token_secret_arn=${{ vars.GITHUB_TOKEN_SECRET_ARN }} \
+            -var github_repository=${{ github.repository }} -var tf_state_bucket=${{ vars.TF_STATE_BUCKET }} \
+            -var create_github_oidc_provider=false

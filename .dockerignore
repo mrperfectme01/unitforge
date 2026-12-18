@@ -1,0 +1,11 @@
+.git
+.github
+.venv
+**/__pycache__
+runs
+docs
+benchmarks/results
+evals/.cache
+infra
+tests
+*.md

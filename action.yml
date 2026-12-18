@@ -1,0 +1,54 @@
+name: UnitForge
+description: Generate, run and score unit tests for the Python / Java code a pull request changes, and comment the results on the PR.
+author: mrperfectme01
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  anthropic-api-key:
+    description: Anthropic API key. Leave empty to use the offline (no-LLM) characterization writer.
+    required: false
+    default: ""
+  github-token:
+    description: Token used to read the PR and write the comment.
+    required: false
+    default: ${{ github.token }}
+  min-mutation-score:
+    description: Fail the job when the mutation score is below this (0-1). Empty disables the gate.
+    required: false
+    default: ""
+  max-mutants:
+    description: Mutation budget per run.
+    required: false
+    default: "40"
+
+outputs:
+  report:
+    description: Path of the JSON report
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: {python-version: "3.12"}
+    - uses: actions/setup-java@v4
+      with: {distribution: temurin, java-version: "21"}
+    - shell: bash
+      run: pip install "${{ github.action_path }}"[llm]
+    - id: run
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        UNITFORGE_MAX_MUTANTS: ${{ inputs.max-mutants }}
+        UNITFORGE_OFFLINE: ${{ inputs.anthropic-api-key == '' && '1' || '0' }}
+        UNITFORGE_RUNS_DIR: ${{ runner.temp }}/unitforge
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        MIN_SCORE: ${{ inputs.min-mutation-score }}
+      run: |
+        args=(run --pr "$PR_URL" --comment)
+        if [ -n "$MIN_SCORE" ]; then args+=(--min-mutation-score "$MIN_SCORE"); fi
+        unitforge "${args[@]}"
+        echo "report=$(ls -t "$UNITFORGE_RUNS_DIR"/*/report.json | head -1)" >> "$GITHUB_OUTPUT"
