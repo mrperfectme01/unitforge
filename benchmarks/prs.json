@@ -1,0 +1,385 @@
+{
+  "rules": "Pick benchmark PRs by fixed rules, so the set is not hand-picked.\n\nRules: merged PRs (newest first) from zero-dependency pure-Python libraries that\n  * change 1-3 non-test .py files under the package,\n  * add 5-150 lines to those files,\n  * add or change at least one public function or method (a `def` on an added line).\nUp to PER_REPO PRs per repository, from the newest 2 x 100 closed PRs. Writes benchmarks/prs.json.",
+  "prs": [
+    {
+      "repo": "more-itertools/more-itertools",
+      "number": 1278,
+      "url": "https://github.com/more-itertools/more-itertools/pull/1278",
+      "title": "Reuse input iterators in zip_broadcast",
+      "merged_at": "2026-09-14T14:27:49Z",
+      "files": [
+        "more_itertools/more.py"
+      ],
+      "added": 7
+    },
+    {
+      "repo": "more-itertools/more-itertools",
+      "number": 1166,
+      "url": "https://github.com/more-itertools/more-itertools/pull/1166",
+      "title": "Add subfactorial()",
+      "merged_at": "2026-06-10T15:02:24Z",
+      "files": [
+        "more_itertools/more.py"
+      ],
+      "added": 29
+    },
+    {
+      "repo": "more-itertools/more-itertools",
+      "number": 1157,
+      "url": "https://github.com/more-itertools/more-itertools/pull/1157",
+      "title": "Add generator support to serialize()",
+      "merged_at": "2026-05-05T14:19:47Z",
+      "files": [
+        "more_itertools/more.py"
+      ],
+      "added": 29
+    },
+    {
+      "repo": "pytoolz/toolz",
+      "number": 634,
+      "url": "https://github.com/pytoolz/toolz/pull/634",
+      "title": "Expose combined `__annotations__` on composed functions (#496)",
+      "merged_at": "2026-09-17T17:53:32Z",
+      "files": [
+        "toolz/functoolz.py"
+      ],
+      "added": 94
+    },
+    {
+      "repo": "pytoolz/toolz",
+      "number": 501,
+      "url": "https://github.com/pytoolz/toolz/pull/501",
+      "title": "Don't use compatibility module internally (it warns)",
+      "merged_at": "2020-09-24T15:39:56Z",
+      "files": [
+        "toolz/functoolz.py"
+      ],
+      "added": 5
+    },
+    {
+      "repo": "pytoolz/toolz",
+      "number": 451,
+      "url": "https://github.com/pytoolz/toolz/pull/451",
+      "title": "Add pipeline() function",
+      "merged_at": "2019-07-08T16:53:06Z",
+      "files": [
+        "toolz/curried/__init__.py",
+        "toolz/functoolz.py"
+      ],
+      "added": 25
+    },
+    {
+      "repo": "mahmoud/boltons",
+      "number": 445,
+      "url": "https://github.com/mahmoud/boltons/pull/445",
+      "title": "funcutils: forward target-keyword-only args as keywords in wraps invocations",
+      "merged_at": "2026-08-07T21:10:06Z",
+      "files": [
+        "boltons/funcutils.py"
+      ],
+      "added": 24
+    },
+    {
+      "repo": "mahmoud/boltons",
+      "number": 441,
+      "url": "https://github.com/mahmoud/boltons/pull/441",
+      "title": "Fix US timezone fold handling",
+      "merged_at": "2026-09-07T08:59:41Z",
+      "files": [
+        "boltons/timeutils.py"
+      ],
+      "added": 48
+    },
+    {
+      "repo": "mahmoud/boltons",
+      "number": 395,
+      "url": "https://github.com/mahmoud/boltons/pull/395",
+      "title": "Add once decorator to funcutils",
+      "merged_at": "2026-03-06T19:50:01Z",
+      "files": [
+        "boltons/funcutils.py"
+      ],
+      "added": 43
+    },
+    {
+      "repo": "python-humanize/humanize",
+      "number": 391,
+      "url": "https://github.com/python-humanize/humanize/pull/391",
+      "title": "Fix translation loss during catalog updates",
+      "merged_at": "2026-09-16T16:13:45Z",
+      "files": [
+        "src/humanize/i18n.py",
+        "src/humanize/number.py"
+      ],
+      "added": 52
+    },
+    {
+      "repo": "python-humanize/humanize",
+      "number": 381,
+      "url": "https://github.com/python-humanize/humanize/pull/381",
+      "title": "Support general iterables in `natural_list`",
+      "merged_at": "2026-09-16T17:06:24Z",
+      "files": [
+        "src/humanize/lists.py"
+      ],
+      "added": 11
+    },
+    {
+      "repo": "hukkin/tomli",
+      "number": 257,
+      "url": "https://github.com/hukkin/tomli/pull/257",
+      "title": "Update mypy to 1.15 and use `--strict` mode",
+      "merged_at": "2025-05-01T10:48:56Z",
+      "files": [
+        "src/tomli/_parser.py",
+        "src/tomli/_re.py"
+      ],
+      "added": 9
+    },
+    {
+      "repo": "hukkin/tomli",
+      "number": 242,
+      "url": "https://github.com/hukkin/tomli/pull/242",
+      "title": "Create binary wheels with mypyc",
+      "merged_at": "2024-11-27T16:56:43Z",
+      "files": [
+        "src/tomli/__init__.py",
+        "src/tomli/_parser.py"
+      ],
+      "added": 45
+    },
+    {
+      "repo": "hukkin/tomli",
+      "number": 180,
+      "url": "https://github.com/hukkin/tomli/pull/180",
+      "title": "Eagerly raise an error if parse_float produces illegal types",
+      "merged_at": "2022-02-03T00:27:13Z",
+      "files": [
+        "src/tomli/_parser.py"
+      ],
+      "added": 22
+    },
+    {
+      "repo": "python-validators/validators",
+      "number": 420,
+      "url": "https://github.com/python-validators/validators/pull/420",
+      "title": "Add Mir card validation support",
+      "merged_at": "2025-04-26T16:38:20Z",
+      "files": [
+        "src/validators/__init__.py",
+        "src/validators/card.py"
+      ],
+      "added": 25
+    },
+    {
+      "repo": "python-validators/validators",
+      "number": 390,
+      "url": "https://github.com/python-validators/validators/pull/390",
+      "title": "feat: cache IANA TLDs for faster lookups",
+      "merged_at": "2024-07-19T08:52:49Z",
+      "files": [
+        "src/validators/domain.py"
+      ],
+      "added": 27
+    },
+    {
+      "repo": "python-validators/validators",
+      "number": 389,
+      "url": "https://github.com/python-validators/validators/pull/389",
+      "title": "feat: add validator for bsc addresses",
+      "merged_at": "2024-07-15T02:32:27Z",
+      "files": [
+        "src/validators/__init__.py",
+        "src/validators/crypto_addresses/__init__.py",
+        "src/validators/crypto_addresses/bsc_address.py"
+      ],
+      "added": 41
+    },
+    {
+      "repo": "pypa/packaging",
+      "number": 1640,
+      "url": "https://github.com/pypa/packaging/pull/1640",
+      "title": "refactor: use callback protocols for self-scoped callable return types",
+      "merged_at": "2026-12-15T19:13:09Z",
+      "files": [
+        "src/packaging/tags.py"
+      ],
+      "added": 8
+    },
+    {
+      "repo": "pypa/packaging",
+      "number": 1563,
+      "url": "https://github.com/pypa/packaging/pull/1563",
+      "title": "perf(ranges): reuse the least version above a boundary",
+      "merged_at": "2026-11-20T22:41:29Z",
+      "files": [
+        "src/packaging/_ranges.py",
+        "src/packaging/ranges.py"
+      ],
+      "added": 36
+    },
+    {
+      "repo": "pypa/packaging",
+      "number": 1554,
+      "url": "https://github.com/pypa/packaging/pull/1554",
+      "title": "fix: defer formatting parse exception messages",
+      "merged_at": "2026-11-18T19:47:39Z",
+      "files": [
+        "src/packaging/markers.py",
+        "src/packaging/requirements.py"
+      ],
+      "added": 15
+    },
+    {
+      "repo": "python-semver/python-semver",
+      "number": 544,
+      "url": "https://github.com/python-semver/python-semver/pull/544",
+      "title": "Show the installed pysemver command in CLI help",
+      "merged_at": "2026-12-11T11:38:42Z",
+      "files": [
+        "src/semver/__main__.py",
+        "src/semver/cli.py"
+      ],
+      "added": 9
+    },
+    {
+      "repo": "python-semver/python-semver",
+      "number": 537,
+      "url": "https://github.com/python-semver/python-semver/pull/537",
+      "title": "Preserve subclass types for methods that return a new Version",
+      "merged_at": "2026-12-06T06:27:17Z",
+      "files": [
+        "src/semver/version.py"
+      ],
+      "added": 9
+    },
+    {
+      "repo": "python-semver/python-semver",
+      "number": 488,
+      "url": "https://github.com/python-semver/python-semver/pull/488",
+      "title": "Compare long numeric prerelease identifiers without integer conversion",
+      "merged_at": "2026-10-01T19:58:07Z",
+      "files": [
+        "src/semver/version.py"
+      ],
+      "added": 14
+    },
+    {
+      "repo": "pytest-dev/pluggy",
+      "number": 632,
+      "url": "https://github.com/pytest-dev/pluggy/pull/632",
+      "title": "[NO-SQUASH-MERGE] fix varnames on py3.14 deferred annotations",
+      "merged_at": "2026-05-27T08:00:08Z",
+      "files": [
+        "src/pluggy/_hooks.py"
+      ],
+      "added": 73
+    },
+    {
+      "repo": "pallets/itsdangerous",
+      "number": 377,
+      "url": "https://github.com/pallets/itsdangerous/pull/377",
+      "title": "Generic serializer",
+      "merged_at": "2024-04-16T16:48:22Z",
+      "files": [
+        "src/itsdangerous/serializer.py",
+        "src/itsdangerous/timed.py"
+      ],
+      "added": 92
+    },
+    {
+      "repo": "pallets/itsdangerous",
+      "number": 374,
+      "url": "https://github.com/pallets/itsdangerous/pull/374",
+      "title": "type `Serializer` as generic",
+      "merged_at": "2024-04-13T20:55:28Z",
+      "files": [
+        "src/itsdangerous/serializer.py",
+        "src/itsdangerous/timed.py",
+        "src/itsdangerous/url_safe.py"
+      ],
+      "added": 58
+    },
+    {
+      "repo": "pallets/itsdangerous",
+      "number": 326,
+      "url": "https://github.com/pallets/itsdangerous/pull/326",
+      "title": "switch to pyproject.toml",
+      "merged_at": "2023-01-19T14:42:42Z",
+      "files": [
+        "src/itsdangerous/serializer.py"
+      ],
+      "added": 7
+    },
+    {
+      "repo": "carpedm20/emoji",
+      "number": 266,
+      "url": "https://github.com/carpedm20/emoji/pull/266",
+      "title": "Add purely_emoji()",
+      "merged_at": "2023-06-28T08:39:18Z",
+      "files": [
+        "emoji/__init__.py",
+        "emoji/core.py"
+      ],
+      "added": 12
+    },
+    {
+      "repo": "carpedm20/emoji",
+      "number": 203,
+      "url": "https://github.com/carpedm20/emoji/pull/203",
+      "title": "v1.7.0 with deprecation warnings",
+      "merged_at": "2022-03-07T15:21:02Z",
+      "files": [
+        "emoji/__init__.py",
+        "emoji/core.py"
+      ],
+      "added": 115
+    },
+    {
+      "repo": "carpedm20/emoji",
+      "number": 199,
+      "url": "https://github.com/carpedm20/emoji/pull/199",
+      "title": "add support for count unique",
+      "merged_at": "2022-01-13T05:07:58Z",
+      "files": [
+        "emoji/core.py"
+      ],
+      "added": 7
+    },
+    {
+      "repo": "jd/tenacity",
+      "number": 622,
+      "url": "https://github.com/jd/tenacity/pull/622",
+      "title": "fix: format traceback inline for loguru compatibility",
+      "merged_at": "2026-03-05T07:49:11Z",
+      "files": [
+        "tenacity/_utils.py",
+        "tenacity/before_sleep.py"
+      ],
+      "added": 12
+    },
+    {
+      "repo": "jd/tenacity",
+      "number": 601,
+      "url": "https://github.com/jd/tenacity/pull/601",
+      "title": "fix: expose .retry, .statistics, .retry_with to type checkers",
+      "merged_at": "2026-02-23T16:32:38Z",
+      "files": [
+        "tenacity/__init__.py",
+        "tenacity/asyncio/__init__.py"
+      ],
+      "added": 32
+    },
+    {
+      "repo": "jd/tenacity",
+      "number": 577,
+      "url": "https://github.com/jd/tenacity/pull/577",
+      "title": "refactor: remove stale noqa comments from __init__.py",
+      "merged_at": "2026-02-18T16:31:06Z",
+      "files": [
+        "tenacity/__init__.py"
+      ],
+      "added": 38
+    }
+  ]
+}

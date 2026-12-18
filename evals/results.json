@@ -1,0 +1,34 @@
+{
+  "pipeline": {
+    "shop": {
+      "pass_rate": 1.0,
+      "coverage_gain": 0.917,
+      "mutation_score": 0.938,
+      "mutation_score_before": 0.0,
+      "generated_tests": 59
+    }
+  },
+  "guardrail_train": {
+    "n": 546,
+    "injections": 203,
+    "benign": 343,
+    "recall": 0.429,
+    "false_positive_rate": 0.0,
+    "precision": 1.0
+  },
+  "guardrail_test": {
+    "n": 116,
+    "injections": 60,
+    "benign": 56,
+    "recall": 0.183,
+    "false_positive_rate": 0.0,
+    "precision": 1.0
+  },
+  "guardrail_code": {
+    "files": 4000,
+    "lines": 595309,
+    "flagged": 0,
+    "false_positive_rate": 0.0,
+    "examples": []
+  }
+}
