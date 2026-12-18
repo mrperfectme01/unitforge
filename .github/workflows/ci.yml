@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "21"}
+      - run: pip install langgraph fastapi uvicorn numpy pytest coverage httpx
+      - name: Unit tests
+        run: pytest tests -q
+      - name: Evals (offline pipeline + guardrails)
+        run: python evals/run_evals.py
+        env: {UNITFORGE_OFFLINE: "1"}
+      - name: Terraform validate
+        uses: hashicorp/setup-terraform@v3
+      - run: terraform -chdir=infra/terraform init -backend=false && terraform -chdir=infra/terraform validate
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions: {id-token: write, contents: read}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - run: |
+          docker build -t ${{ steps.ecr.outputs.registry }}/unitforge-api:${{ github.sha }} .
+          docker push ${{ steps.ecr.outputs.registry }}/unitforge-api:${{ github.sha }}
+      - uses: hashicorp/setup-terraform@v3
+      - run: |
+          terraform -chdir=infra/terraform init
+          terraform -chdir=infra/terraform apply -auto-approve \
+            -var image_tag=${{ github.sha }} -var anthropic_secret_arn=${{ vars.ANTHROPIC_SECRET_ARN }}

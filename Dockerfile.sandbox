@@ -1,0 +1,5 @@
+# Test sandbox: run with --network none (see unitforge/sandbox.py, UNITFORGE_SANDBOX=docker)
+FROM python:3.12-slim
+RUN pip install --no-cache-dir pytest coverage && useradd -m runner
+USER runner
+WORKDIR /w

@@ -1,0 +1,16 @@
+[project]
+name = "unitforge"
+version = "0.1.0"
+description = "Agentic unit-test generation for pull requests (LangGraph + RAG + sandboxed execution)"
+requires-python = ">=3.11"
+dependencies = ["langgraph>=0.2", "fastapi>=0.110", "uvicorn>=0.29", "numpy>=1.26", "pytest>=8", "coverage>=7"]
+
+[project.optional-dependencies]
+llm = ["anthropic>=0.80"]
+pgvector = ["psycopg[binary]>=3.1"]
+
+[project.scripts]
+unitforge = "unitforge.cli:main"
+
+[tool.setuptools]
+packages = ["unitforge"]
