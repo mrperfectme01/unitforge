@@ -8,15 +8,7 @@ UnitForge reads a GitHub pull request and finds the Python and Java functions th
 
 ## Architecture
 
-```
-GitHub PR ──► planner ──► retriever ──► writer ──► guard ──► executor ──► scorer ──► report / API
-  (diff)     parse diff,   AST chunks →   Claude or   output    sandboxed    coverage gain,
-             pick changed  vector index   offline     safety    pytest /     mutation score
-             units, scan   (pgvector or   writer      checks    JUnit run
-             for prompt    in-memory)                              │
-             injection                     ▲                       │ failures & attempts left
-                                           └──── repairer ◄────────┘
-```
+![UnitForge agent graph](docs/agent-graph.png)
 
 The graph is a LangGraph `StateGraph` ([unitforge/graph.py](unitforge/graph.py)). Each node is one agent role.
 
