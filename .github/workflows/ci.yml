@@ -16,7 +16,7 @@ jobs:
         with: {distribution: temurin, java-version: "21"}
       - run: pip install langgraph fastapi uvicorn numpy pytest coverage httpx
       - name: Unit tests
-        run: pytest tests -q
+        run: python -m pytest tests -q
       - name: Evals (offline pipeline + guardrails)
         run: python evals/run_evals.py
         env: {UNITFORGE_OFFLINE: "1"}
