@@ -1,60 +1,139 @@
-# UnitForge: agentic test generation for pull requests
+# UnitForge
 
-UnitForge reads a GitHub pull request and finds the Python and Java functions the PR changed. It pulls in related code through RAG over an AST-chunked vector index and writes **pytest** and **JUnit 5** tests for those functions. It runs the tests in a sandbox and feeds failures back to the writer agent. It scores the result by **changed-line coverage gain** and **mutation score**.
+[![ci](https://github.com/mrperfectme01/unitforge/actions/workflows/ci.yml/badge.svg)](https://github.com/mrperfectme01/unitforge/actions/workflows/ci.yml)
+[![codeql](https://github.com/mrperfectme01/unitforge/actions/workflows/codeql.yml/badge.svg)](https://github.com/mrperfectme01/unitforge/actions/workflows/codeql.yml)
+![python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+
+**Agentic unit-test generation for pull requests.** UnitForge reads a GitHub PR and finds the Python and Java
+functions it changed. It retrieves the code those functions depend on (call graph + vector search over AST chunks)
+and writes **pytest** and **JUnit 5** tests. It runs them in a sandbox, feeds failures back to the writer, and
+reports how much the tests add, measured by **changed-line coverage** and **mutation score**, each before and after.
 
 ![UnitForge run report](docs/screenshot.png)
 
-*The screenshot is a real run on the example PR in `examples/` (offline writer, no LLM). Results: 29/29 generated tests pass, changed-line coverage went from 10% to 70%, and the mutation score is 57% (17 of 30 mutants killed). The guardrail flagged the injection comment planted in the PR.*
+*A recorded run on the example PR (offline writer, no LLM): 59/59 generated tests pass, changed-line coverage
+8% → 100%, mutation score 0% → 94% (Python 41/44, Java 4/4). The planted prompt-injection comment was flagged.
+Details in [docs/evaluation.md](docs/evaluation.md).*
 
-## Architecture
+## How it works
 
 ![UnitForge agent graph](docs/agent-graph.png)
 
-The graph is a LangGraph `StateGraph` ([unitforge/graph.py](unitforge/graph.py)). Each node is one agent role.
+A LangGraph state machine with one agent per role ([architecture](docs/architecture.md)):
 
-| Component | File | What it does |
-|---|---|---|
-| Diff / PR intake | [diff.py](unitforge/diff.py) | Parses unified diffs into the new-side line numbers each file adds. Fetches PR diffs from the GitHub API. |
-| AST chunker | [chunker.py](unitforge/chunker.py) | Python via `ast` (functions, classes, methods with params and types). Java via brace-matched method declarations. |
-| Vector index | [store.py](unitforge/store.py) | Feature-hashed identifier embeddings. Uses **pgvector** (`<=>` cosine) when `DATABASE_URL` is set and an in-memory numpy index otherwise. |
-| Writers | [generators.py](unitforge/generators.py) | `ClaudeWriter` (Claude Opus 5.5, used when Anthropic credentials exist) and `OfflineWriter` (characterization tests: it probes the changed code with typed sample inputs in a subprocess and pins the behaviour it observes). |
-| Guardrails | [guardrails.py](unitforge/guardrails.py) | Flags and strips injection-like lines from the PR and retrieved code, and fences code as untrusted data in prompts. Rejects generated tests that use the shell, network or filesystem. |
-| Sandbox | [sandbox.py](unitforge/sandbox.py) | Copies the repo to a temp dir and runs pytest under `coverage` and JUnit via the console launcher. Set `UNITFORGE_SANDBOX=docker` to run inside the `--network none` sandbox image instead. |
-| Mutation testing | [mutation.py](unitforge/mutation.py) | AST mutants (operator, comparison, boolean and constant flips) on the changed Python lines. |
-| API | [api.py](unitforge/api.py) | FastAPI: `POST /api/runs`, `GET /api/runs/{id}`, an HTML report at `/runs/{id}`, and `/healthz`. |
-| Evals | [evals/run_evals.py](evals/run_evals.py) | Pipeline thresholds (pass rate, coverage gain, mutation score) and guardrail recall / false-positive rate. CI fails when a threshold is missed. |
-| Infra | [infra/terraform](infra/terraform) | ECR, an ECS Fargate service, RDS Postgres 16 (pgvector), Secrets Manager wiring and CloudWatch logs. |
-| CI/CD | [.github/workflows/ci.yml](.github/workflows/ci.yml) | Tests, evals and `terraform validate`. On `main`, builds the image, pushes it to ECR and runs `terraform apply` (needs AWS OIDC role variables). |
+- **Planner**: parses the diff (exact hunk accounting) and maps added lines to changed functions and methods,
+  using `ast` for Python and **tree-sitter** for Java. It scans the diff and the PR text for prompt injection.
+- **Retriever**: for each changed unit, takes the owner's constructor, callees and callers from the call graph,
+  then the most similar chunks from a **pgvector** index (in-memory locally).
+- **Writer**: **Claude Opus 5.5** with schema-constrained JSON output and a cached system prompt, or a
+  deterministic **offline writer**. The offline writer probes the code with boundary values taken from its own
+  comparisons, calls with defaults, and setup calls for stateful objects. It runs every probe twice to drop flaky
+  behaviour, then pins what it observes.
+- **Guard**: rejects generated tests that touch the shell, network or filesystem.
+- **Executor**: runs pytest + coverage.py and javac + JUnit + JaCoCo in a **sandbox**. In Docker mode that means
+  no network, a read-only root, no capabilities and resource limits. Secrets are always stripped.
+- **Repairer**: feeds failures back to the writer until the tests pass or the attempt budget runs out. Tests that
+  still fail are quarantined.
+- **Scorer**: changed-line coverage, and mutation testing on the changed lines (AST / tree-sitter mutants, parallel
+  workers), each for the existing tests alone vs. existing + generated.
 
-## Run it
+## Quick start
 
 ```bash
-python -m venv .venv && .venv/Scripts/activate      # or source .venv/bin/activate
-pip install -r requirements.txt
+git clone https://github.com/mrperfectme01/unitforge && cd unitforge
+python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt                          # needs a JDK on PATH for the Java parts
 
-# example PR shipped in examples/ (Python + Java)
-python -m unitforge run --repo examples/shop --diff examples/shop.diff
+# the example PR (Python + Java), offline writer
+UNITFORGE_OFFLINE=1 python -m unitforge run --repo examples/shop --diff examples/shop.diff
 
-# any public GitHub PR
+# any public GitHub PR; --comment posts / updates a summary comment (needs GITHUB_TOKEN)
 python -m unitforge run --pr https://github.com/<owner>/<repo>/pull/<n>
 
-# API + report page
-uvicorn unitforge.api:app --port 8000
-
-# tests and evals
-pytest tests -q
-python evals/run_evals.py
+# your branch against main, failing below a mutation score (a CI quality gate)
+python -m unitforge run --repo . --base main --min-mutation-score 0.6
 ```
 
-To use Claude as the writer, set `ANTHROPIC_API_KEY` (or run `ant auth login`). Requests go to `claude-opus-5-5` with server-side refusal fallbacks enabled. `UNITFORGE_OFFLINE=1` forces the offline writer. Java execution needs a JDK; the JUnit console jar downloads on first use to `~/.unitforge/`.
+To use Claude as the writer: `ant auth login` (or set `ANTHROPIC_API_KEY`). Requests go to `claude-opus-5-5`
+with server-side refusal fallbacks. If the API fails, the run continues with the offline writer.
+
+### As a service
+
+```bash
+uvicorn unitforge.api:app --port 8000          # or: docker compose up --build  (API + pgvector)
+curl -X POST localhost:8000/api/runs -H 'content-type: application/json' \
+     -d '{"pr_url": "https://github.com/o/r/pull/1", "comment": true}'          # 202 + run id
+curl localhost:8000/api/runs/<id>              # status, metrics, generated tests;  /runs/<id> = HTML report
+```
+
+`POST /webhooks/github` accepts GitHub `pull_request` events (HMAC-verified with `GITHUB_WEBHOOK_SECRET`), runs
+UnitForge and comments on the PR. A reusable GitHub Action is in [action.yml](action.yml), with a usage example in
+[docs/examples/unitforge-pr.yml](docs/examples/unitforge-pr.yml).
+
+### Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | – | use the Claude writer |
+| `UNITFORGE_MODEL` / `UNITFORGE_EFFORT` | `claude-opus-5-5` / `high` | writer model and effort |
+| `UNITFORGE_OFFLINE` | `0` | `1` forces the offline writer |
+| `UNITFORGE_SANDBOX` | `local` | `docker` runs everything in `unitforge-sandbox` (build `Dockerfile.sandbox`) |
+| `UNITFORGE_MAX_ATTEMPTS` | `3` | write / repair rounds |
+| `UNITFORGE_MAX_MUTANTS` / `UNITFORGE_WORKERS` | `60` / `min(4, CPUs)` | mutation budget and parallelism |
+| `UNITFORGE_TEST_TIMEOUT` | `120` | seconds per sandboxed command |
+| `DATABASE_URL` | – | Postgres with pgvector, otherwise the in-memory index |
+| `GITHUB_TOKEN` / `GITHUB_WEBHOOK_SECRET` | – | PR access and comments / webhook verification |
+
+## Evaluation
+
+| | result |
+|---|---|
+| Example PR: tests passing, coverage, mutation | 59/59 · 8% → 100% · 0% → 94% |
+| Prompt-injection recall, **held-out** split of `deepset/prompt-injections` | 18.3% (0% false positives) |
+| Guardrail false positives on 595,309 lines of real library code | 0 |
+| UnitForge's own test suite | 45 tests (unit, API, sandbox, mutation, end-to-end) |
+
+Regression gates for these run in CI ([evals/run_evals.py](evals/run_evals.py)). The guardrail numbers are
+deliberately unflattering. The original patterns looked perfect on 10 hand-written strings and caught 0% of the
+public test split. The [evaluation page](docs/evaluation.md) explains both, and why the guardrail is one layer
+among several. A benchmark harness for 33 real merged PRs, selected by fixed rules, is in [benchmarks/](benchmarks).
+Its results will be published once it has been run.
+
+## Engineering
+
+- **CI** ([ci.yml](.github/workflows/ci.yml)): ruff + mypy; tests on Python 3.11–3.13 with coverage; evals; the
+  Docker sandbox + pgvector path against a real Postgres service; API image build, smoke test and Trivy scan;
+  `terraform fmt` + `validate`; CodeQL; Dependabot.
+- **CD**: on `main`, GitHub OIDC → AWS (no stored keys) → image to ECR → `terraform apply` (ECS Fargate with
+  circuit-breaker rollback, RDS Postgres 16 + pgvector, Secrets Manager). See [docs/deployment.md](docs/deployment.md).
+- **Security**: threat model and controls in [SECURITY.md](SECURITY.md).
+- **Decisions**: [docs/adr](docs/adr). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+```
+unitforge/   graph.py (agents) · chunker.py · store.py (index + retrieval) · generators.py (writers)
+             sandbox.py · mutation.py · guardrails.py · github.py · api.py · cli.py · report.py · config.py
+tests/       unit, API, sandbox, mutation and end-to-end tests
+evals/       pipeline + guardrail evals with regression gates
+benchmarks/  real-PR selection and benchmark runner
+infra/       Terraform (ECS, ECR, RDS, OIDC)
+examples/    example repo + PR diff (Python and Java)
+```
 
 ## Status and limitations
 
-This is an early working version. It is honest about what it does and doesn't do:
+- **Verified**: the full pipeline on the example PR (numbers above), 45 passing tests, the evals, and
+  `terraform validate` (1.17.3).
+- **Not yet run**: the Claude writer against the live API (it's unit-tested with a fake client; no API key was
+  available), the real-PR benchmark, the Docker sandbox and pgvector paths on this machine (no Docker; CI runs
+  them), and `terraform apply` on a real AWS account.
+- The offline writer writes characterization tests: they pin current behaviour, bugs included. It supports
+  parameters of primitive, string, list and dict types. Units it can't build inputs for get no offline tests.
+- Mutation testing doesn't detect equivalent mutants, so 100% isn't always reachable (one of the example's 3
+  survivors is equivalent).
+- Embeddings are feature-hashed identifiers, not a learned code model.
+- On ECS the API task is the isolation boundary. One task per run is the next hardening step.
 
-- **Verified locally:** the full graph on the example PR (results above), 6 unit/e2e tests and the eval script. All runs so far used the **offline writer**. No Claude-generated tests have been run yet, because no API key was available.
-- **Not yet done:** Terraform was not applied to AWS and the deploy job has not run. The Docker sandbox path is written but was not run (no Docker on the dev machine). The Terraform has no remote state backend yet.
-- The embeddings are feature-hashed identifiers, not a learned embedding model.
-- Java gets tests and pass/fail results, but no coverage or mutation score yet (JaCoCo/PIT are the natural next step).
-- The offline writer tests public methods on a default-constructed object, so methods that need prior state (e.g. `Cart.remove`) get weak tests. The surviving mutants in the report show this.
-- The guardrail eval set is small and hand-written. Its 100% recall / 0% false-positive result is a smoke test, not a benchmark.
+## License
+
+MIT

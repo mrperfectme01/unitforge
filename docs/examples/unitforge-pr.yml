@@ -1,0 +1,17 @@
+# .github/workflows/unitforge.yml in the repository you want tests for
+name: unitforge
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write   # to post the summary comment
+jobs:
+  unitforge:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: mrperfectme01/unitforge@main
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # optional
+          min-mutation-score: "0.5"                            # optional quality gate
