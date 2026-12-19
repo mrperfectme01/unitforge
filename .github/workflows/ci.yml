@@ -122,7 +122,7 @@ jobs:
           curl -fsS localhost:8000/healthz | grep -q '"ok"'
           docker logs api
       - name: Scan image (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: unitforge-api:ci
           severity: CRITICAL,HIGH
