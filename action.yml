@@ -33,7 +33,7 @@ runs:
   steps:
     - uses: actions/setup-python@v5
       with: {python-version: "3.12"}
-    - uses: actions/setup-java@v4
+    - uses: actions/setup-java@v6
       with: {distribution: temurin, java-version: "21"}
     - shell: bash
       run: pip install "${{ github.action_path }}"[llm]
