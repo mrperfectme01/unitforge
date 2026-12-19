@@ -186,29 +186,46 @@ def _worker_copy(workdir: Path) -> Path:
         workdir,
         dst,
         ignore=shutil.ignore_patterns(
-            ".git", "uf_java_out", "uf_probe", "uf_java_reports", ".ufcov", "cov.json", "jacoco.*", "__pycache__"
+            ".git",
+            sandbox.VENV_DIR,  # shared: workers use the main copy's interpreter
+            "uf_java_out",
+            "uf_probe",
+            "uf_java_reports",
+            ".ufcov",
+            "cov.json",
+            "jacoco.*",
+            "__pycache__",
         ),
     )
     return dst
 
 
-def _relevant_existing(workdir: Path, changed_py: list[str]) -> list[str]:
-    stems = {Path(p).stem for p in changed_py}
-    out = []
-    for t in sandbox.existing_python_tests(workdir):
-        text = (workdir / t).read_text(encoding="utf-8", errors="replace")
-        if any(s in text for s in stems):
-            out.append(t)
-    return out
+def existing_tests_for(
+    m: Mutant, all_existing: list[str], line_tests: dict[str, dict[int, list[str]]] | None
+) -> list[str]:
+    """The existing test files worth running against a mutant.
+
+    With per-test coverage (coverage.py contexts from the baseline run) that is exactly the files whose
+    tests executed the mutated line, as PIT and mutmut do. Lines run only at import time, or a baseline
+    without contexts, fall back to the whole existing suite.
+    """
+    if line_tests is None or m.path not in line_tests:
+        return all_existing
+    files = line_tests[m.path].get(m.line, [])
+    if sandbox.IMPORT_TIME in files:
+        return all_existing
+    return [f for f in files if not f.startswith(sandbox.GENERATED_PY_DIR)]
 
 
-def _run_mutant(m: Mutant, wd: Path, existing_py: list[str], java_classes: dict[str, list[str]]) -> dict:
+def _run_mutant(
+    m: Mutant, wd: Path, existing_py: list[str], java_classes: dict[str, list[str]], python: str = sys.executable
+) -> dict:
     f = wd / m.path
     original = f.read_text(encoding="utf-8")
     f.write_text(m.source, encoding="utf-8")
     try:
         if m.path.endswith(".py"):
-            pytest = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-o", "addopts="]
+            pytest = [python, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-o", "addopts="]
             rc_gen = (
                 sandbox.run_cmd([*pytest, sandbox.GENERATED_PY_DIR], wd).returncode
                 if (wd / sandbox.GENERATED_PY_DIR).exists()
@@ -250,7 +267,13 @@ def run(
     changed: dict[str, set[int]],
     covered: dict[str, set[int]] | None = None,
     max_mutants: int | None = None,
+    line_tests: dict[str, dict[int, list[str]]] | None = None,
 ) -> dict:
+    """Mutate the changed lines and run the tests against each mutant.
+
+    `line_tests` is the baseline's per-line map of existing tests (see `sandbox.run_python`); without it
+    every mutant runs the whole existing suite.
+    """
     s = settings()
     cap = max_mutants or s.max_mutants
     per_file: list[list[Mutant]] = []
@@ -272,7 +295,7 @@ def run(
             "by_lang": {},
         }
 
-    existing_py = _relevant_existing(workdir, [p for p in changed if p.endswith(".py")])
+    all_existing = sandbox.existing_python_tests(workdir) if any(p.endswith(".py") for p in changed) else []
     java_classes: dict[str, list[str]] = {"generated": [], "existing": []}
     if any(p.endswith(".java") for p in changed) and sandbox.ensure_java_tools(workdir):
         for src_path in sandbox.java_sources(workdir):
@@ -288,12 +311,17 @@ def run(
             results.append((m, {"status": "no_coverage", "gen": False, "existing": False}))
         else:
             to_run.append(m)
+    python = sandbox.python_exe(workdir)
     workers = max(1, min(s.workers, len(to_run)))
     copies = [_worker_copy(workdir) for _ in range(workers)]
     chunks = [to_run[i::workers] for i in range(workers)]
     with ThreadPoolExecutor(workers) as pool:
         for part in pool.map(
-            lambda args: [(m, _run_mutant(m, args[1], existing_py, java_classes)) for m in args[0]], zip(chunks, copies)
+            lambda args: [
+                (m, _run_mutant(m, args[1], existing_tests_for(m, all_existing, line_tests), java_classes, python))
+                for m in args[0]
+            ],
+            zip(chunks, copies),
         ):
             results += part
     for c in copies:

@@ -81,7 +81,8 @@ UnitForge and comments on the PR. A reusable GitHub Action is in [action.yml](ac
 | `UNITFORGE_SANDBOX` | `local` | `docker` runs everything in `unitforge-sandbox` (build `Dockerfile.sandbox`) |
 | `UNITFORGE_MAX_ATTEMPTS` | `3` | write / repair rounds |
 | `UNITFORGE_MAX_MUTANTS` / `UNITFORGE_WORKERS` | `60` / `min(4, CPUs)` | mutation budget and parallelism |
-| `UNITFORGE_TEST_TIMEOUT` | `120` | seconds per sandboxed command |
+| `UNITFORGE_TEST_TIMEOUT` / `UNITFORGE_SUITE_TIMEOUT` | `120` / `900` | seconds per probe or mutant / per full test-suite run |
+| `UNITFORGE_INSTALL_DEPS` | `1` | install the repo and its declared test dependencies into a per-run virtualenv |
 | `DATABASE_URL` | – | Postgres with pgvector, otherwise the in-memory index |
 | `GITHUB_TOKEN` / `GITHUB_WEBHOOK_SECRET` | – | PR access and comments / webhook verification |
 

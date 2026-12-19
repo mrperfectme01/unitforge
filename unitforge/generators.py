@@ -19,7 +19,6 @@ import json
 import logging
 import os
 import re
-import sys
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -156,11 +155,12 @@ def one_at_a_time(cands: list[list], base: list | None = None, limit: int = 40) 
 def module_name(path: str) -> tuple[str, str]:
     """(sys.path root, dotted module) for a repo-relative .py path; handles src/ layouts."""
     parts = Path(path).with_suffix("").parts
+    root = "."
     if parts and parts[0] == "src":
-        return "src", ".".join(parts[1:])
+        root, parts = "src", parts[1:]
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
-    return ".", ".".join(parts)
+    return root, ".".join(parts)
 
 
 # ============================================================================ python probe
@@ -228,7 +228,10 @@ class OfflineWriter:
     # ---------------------------------------------------------------- python
     def _probe_py(self, payload: dict) -> list[dict]:
         proc = sandbox.run_cmd(
-            [sys.executable, "-I", "-c", PY_PROBE], self.workdir, timeout=60, input=json.dumps(payload)
+            [sandbox.python_exe(self.workdir), "-I", "-c", PY_PROBE],
+            self.workdir,
+            timeout=60,
+            input=json.dumps(payload),
         )
         try:
             return json.loads(proc.stdout.strip().splitlines()[-1]) if proc.returncode == 0 else []

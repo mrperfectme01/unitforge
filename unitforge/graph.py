@@ -53,6 +53,7 @@ class State(TypedDict, total=False):
     usage: dict
     index_backend: str
     timings: dict[str, float]
+    env: dict
     _msg: str  # trace line; consumed by the node() wrapper, never stored
 
 
@@ -109,6 +110,9 @@ def planner(state: State) -> State:
     ]
     targets, skipped = candidates[:MAX_TARGETS], [c["qualname"] for c in candidates[MAX_TARGETS:]]
     src_changed = {p: lines for p, lines in changed.items() if not _is_test_path(p)}
+    env: dict = {"status": "skipped", "plan": {}, "seconds": 0.0, "error": ""}
+    if settings().install_deps and any(p.endswith(".py") for p in src_changed):
+        env = sandbox.prepare_python_env(workdir)
     msg = (
         f"{len(changes)} changed source files, {len(targets)} changed units"
         + (f" ({len(skipped)} over the cap skipped)" if skipped else "")
@@ -116,6 +120,8 @@ def planner(state: State) -> State:
         + ", ".join(t["qualname"] for t in targets[:12])
         + (" ..." if len(targets) > 12 else "")
     )
+    if env["status"] != "skipped":
+        msg += f" | test env {env['status']} ({env['seconds']}s)"
     if findings:
         msg += f" | guardrail flagged {len(findings)} injection-like line(s)"
     return {
@@ -126,6 +132,7 @@ def planner(state: State) -> State:
         "guardrail_findings": findings,
         "attempts": 0,
         "workdir": str(workdir),
+        "env": env,
         "_msg": msg,
     }
 
@@ -278,7 +285,7 @@ def scorer(state: State) -> State:
     before = cov_py["covered_before"] + cov_jv["covered_before"]
     after = cov_py["covered_after"] + cov_jv["covered_after"]
     covered = {**final_py["covered"], **final_jv["covered"]}
-    mut = mutation.run(wd, state["changed"], covered=covered) if gen else {}
+    mut = mutation.run(wd, state["changed"], covered=covered, line_tests=base_py.get("line_tests")) if gen else {}
     usage = state.get("usage", {})
     metrics = {
         "changed_units": len(state["targets"]),

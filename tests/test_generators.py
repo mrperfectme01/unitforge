@@ -56,6 +56,7 @@ def test_normalize_names():
 def test_module_name():
     assert g.module_name("src/pkg/mod.py") == ("src", "pkg.mod")
     assert g.module_name("pkg/__init__.py") == (".", "pkg")
+    assert g.module_name("src/pkg/__init__.py") == ("src", "pkg")
 
 
 def test_offline_writer_on_example_python():

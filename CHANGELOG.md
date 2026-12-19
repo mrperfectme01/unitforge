@@ -10,6 +10,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/), ve
 - Offline writer: per-parameter boundary values taken from comparisons, calls with defaults, setup sequences for
   stateful objects, constructor arguments, double-run flakiness filter, outcome-diverse test selection.
 - Java changed-line coverage (JaCoCo) and Java mutation testing (tree-sitter operator / literal mutants).
+- Per-run virtualenv: the repo is installed with its declared test extras, PEP 735 test group and test
+  requirements files, so its own suite runs as in its CI (ADR 0005).
+- Mutants run against the existing tests that executed their line (coverage.py per-test contexts).
 - Mutation scoring before / after (existing tests vs existing + generated), parallel workers, no-coverage, stillborn
   and timed-out mutants (timeouts count as killed, as in PIT).
 - Async API jobs, HMAC-verified GitHub webhook, idempotent PR summary comment, reusable GitHub Action.

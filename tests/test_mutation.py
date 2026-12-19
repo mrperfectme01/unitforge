@@ -41,3 +41,23 @@ def test_uncovered_mutants_are_survivors_without_running(tiny_repo):
     wd = sandbox.copy_repo(tiny_repo)
     res = mutation.run(wd, {"pkg/calc.py": {2, 3}}, covered={"pkg/calc.py": set()}, max_mutants=5)
     assert res["killed"] == 0 and all("no coverage" in s for s in res["survivors"])
+
+
+def test_existing_tests_for_uses_per_line_coverage():
+    m = mutation.Mutant("pkg/m.py", 7, "Add -> Sub", "")
+    every = ["tests/test_a.py", "tests/test_b.py"]
+    assert mutation.existing_tests_for(m, every, None) == every  # no per-test data: whole suite
+    assert mutation.existing_tests_for(m, every, {"pkg/m.py": {7: ["tests/test_b.py"]}}) == ["tests/test_b.py"]
+    assert mutation.existing_tests_for(m, every, {"pkg/m.py": {}}) == []  # no existing test reaches the line
+    assert mutation.existing_tests_for(m, every, {"pkg/m.py": {7: [sandbox.IMPORT_TIME]}}) == every
+
+
+def test_line_tests_decide_which_existing_tests_run(tiny_repo):
+    wd = sandbox.copy_repo(tiny_repo)
+    changed = {"pkg/calc.py": {4}}
+    base = sandbox.run_python(wd, {}, changed, generated=False)
+    write(wd / "uf_tests" / "test_uf_noop.py", "def test_noop():\n    pass\n")
+    real = mutation.run(wd, changed, max_mutants=5, line_tests=base["line_tests"])
+    assert real["killed_before"] == real["total"] > 0  # test_small reaches line 4 and catches `return None`
+    blind = mutation.run(wd, changed, max_mutants=5, line_tests={"pkg/calc.py": {}})
+    assert blind["killed_before"] == 0

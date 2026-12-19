@@ -21,6 +21,7 @@ def summarize(state: dict, source: str = "") -> dict:
         "source": source,
         "writer": state.get("writer"),
         "index_backend": state.get("index_backend"),
+        "test_env": state.get("env", {}),
         "metrics": state["metrics"],
         "targets": [f"{t['qualname']} ({t['lang']})" for t in state["targets"]],
         "skipped_targets": state.get("skipped_targets", []),

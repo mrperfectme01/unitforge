@@ -9,7 +9,8 @@ Treat every run as hostile.
 |---|---|
 | PR code reads secrets from the environment | `sandbox.env_for` strips every variable whose name contains TOKEN, SECRET, KEY or PASSWORD before running anything |
 | PR code reaches the network, the host filesystem or other processes | `UNITFORGE_SANDBOX=docker`: `--network none`, read-only root, `--cap-drop ALL`, `no-new-privileges`, CPU / memory / PID limits, only a throw-away repo copy mounted |
-| Runaway code | timeouts on every command (`UNITFORGE_TEST_TIMEOUT`) |
+| Dependency installation needs a network, and builds run the project's build backend | it is a separate step: only it gets `--network bridge`, the repo is off `PYTHONPATH`, secrets are stripped; dependencies come from the repo's packaging metadata only. Set `UNITFORGE_INSTALL_DEPS=0` to skip it |
+| Runaway code | timeouts on every command (`UNITFORGE_TEST_TIMEOUT`, `UNITFORGE_SUITE_TIMEOUT` for whole suites, 600 s for installs) |
 | Malicious XML reports (written inside the sandbox, parsed outside) | parsed with `defusedxml` |
 | Prompt injection in the PR, its description or repo code | suspicious lines removed and flagged; all repository text fenced as untrusted data; the model returns schema-constrained JSON |
 | Generated tests that act out | output check rejects tests using subprocesses, sockets, `eval`/`exec`, file deletion and similar |
